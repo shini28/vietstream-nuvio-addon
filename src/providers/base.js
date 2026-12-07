@@ -101,7 +101,7 @@ class BaseProvider {
 
   // ---------- Xây stream / meta ----------
 
-  makeStream({ movieName, epLabel, audio, quality, url, externalUrl, headers }) {
+  makeStream({ movieName, epLabel, audio, quality, url, externalUrl, headers, subtitles }) {
     const q = quality || 'HD';
     const stream = {
       name: `${this.name}\n${q} · ${audio || 'Vietsub'}`,
@@ -120,6 +120,7 @@ class BaseProvider {
       stream.url = url;
     }
     if (headers) stream.behaviorHints.proxyHeaders = { request: headers };
+    if (subtitles?.length) stream.subtitles = subtitles;
     return stream;
   }
 
@@ -195,6 +196,7 @@ class BaseProvider {
           quality: qualityFromText(ep.filename || ep.name, d.quality),
           url: src.url,
           externalUrl: src.externalUrl,
+          subtitles: src.subtitles,
           headers: src.headers || { 'User-Agent': require('../config').CONFIG.userAgent, Referer: this.cfg.referer }
         })
       );

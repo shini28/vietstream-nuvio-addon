@@ -6,7 +6,7 @@ const fs = require('node:fs');
 const { CONFIG, PROVIDERS } = require('./config');
 const cinemeta = require('./cinemeta');
 const { cached, getJson } = require('./utils');
-const { router: hlsRouter, getBaseUrl, b64e } = require('./hls-proxy');
+const { router: hlsRouter, getBaseUrl, b64e, isStreamVsmovPlaylist } = require('./hls-proxy');
 const { buildManifest, enabledProviders } = require('./manifest');
 
 // ---------- Khởi tạo provider ----------
@@ -77,9 +77,12 @@ function shouldProxy(providerId) {
 
 function wrapProxy(stream, baseUrl) {
   const pid = stream._providerId;
+  if (pid === 'phim4k' && !isStreamVsmovPlaylist(stream.url)) return stream;
   if (stream.url && shouldProxy(pid)) {
-    const h = (stream.behaviorHints && stream.behaviorHints.proxyHeaders && stream.behaviorHints.proxyHeaders.request) || {};
+    const { proxyHeaders, ...hints } = stream.behaviorHints || {};
+    const h = proxyHeaders?.request || {};
     stream.url = `${baseUrl}/hls/manifest.m3u8?url=${b64e(stream.url)}&ref=${b64e(h.Referer || '')}&origin=${b64e(h.Origin || '')}`;
+    stream.behaviorHints = hints;
   }
   return stream;
 }

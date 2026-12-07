@@ -7,6 +7,28 @@ const { CONFIG } = require('../config');
 // Nguồn Phim4K — hệ VSMOV (vsmov.com/api), format tương tự OPhim.
 // Domain có thể thay đổi -> cấu hình qua PHIM4K_API_URL. Chất lượng chủ đạo 4K/UHD.
 
+function readSubtitles(html, embedUrl) {
+  const match = html.match(/\bsubtitles\s*:\s*(\[[^\r\n]*\])\s*,/);
+  if (!match) return [];
+  let tracks;
+  try {
+    tracks = JSON.parse(match[1]);
+  } catch {
+    return [];
+  }
+  const embed = new URL(embedUrl);
+  return tracks.flatMap((track) => {
+    if (typeof track?.url !== 'string' || !/^[a-z]{3}$/.test(track.code)) return [];
+    try {
+      const link = new URL(track.url, embed);
+      if (link.protocol !== 'https:' || link.origin !== embed.origin || !link.pathname.endsWith('.vtt')) return [];
+      return [{ id: `phim4k:${link.pathname}`, url: link.href, lang: track.code }];
+    } catch {
+      return [];
+    }
+  });
+}
+
 class Phim4kProvider extends BaseProvider {
   normalizeItem(item, fallbackType = 'movie') {
     let type = fallbackType;
@@ -106,9 +128,10 @@ class Phim4kProvider extends BaseProvider {
     if (!html) return null;
     const bm = html.match(/baseUrl\s*=\s*"([^"]+)"/);
     const vh = html.match(/videoHash\s*=\s*"([^"]+)"/);
-    if (bm && vh) return `${bm[1]}/stream/${vh[1]}/master.m3u8`;
-    const m = html.match(/https?:\/\/[^"'\s]+\.m3u8[^"'\s]*/i);
-    return m ? m[0] : null;
+    const url = bm && vh
+      ? `${bm[1]}/stream/${vh[1]}/master.m3u8`
+      : html.match(/https?:\/\/[^"'\s]+\.m3u8[^"'\s]*/i)?.[0];
+    return { url, subtitles: readSubtitles(html, embedUrl) };
   }
 
   async extractStreamItem(ep) {
@@ -117,7 +140,7 @@ class Phim4kProvider extends BaseProvider {
       const inner = extractUrlParam(ep.embed);
       if (inner) return { url: inner };
       const resolved = await this.resolveEmbed(ep.embed);
-      if (resolved) return { url: resolved, headers: { 'User-Agent': CONFIG.userAgent, Referer: this.cfg.referer } };
+      if (resolved?.url) return { ...resolved, headers: { 'User-Agent': CONFIG.userAgent, Referer: this.cfg.referer } };
       return { externalUrl: ep.embed };
     }
     return null;
