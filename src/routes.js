@@ -202,10 +202,10 @@ router.get('/stream/:type/:id.json', async (req, res) => {
   } catch (e) {
     console.warn('[stream] lỗi:', e.message);
   }
-  streams = dedupe(streams.flatMap((stream) => {
+  streams = dedupe(streams.map((stream) => {
     const proxied = wrapProxy(stream, base);
-    const mobile = stream._providerId === 'phim4k' && getPhim4kHlsStream(stream, proxied, base);
-    return mobile ? [mobile, proxied] : [proxied];
+    if (stream._providerId !== 'phim4k') return proxied;
+    return getPhim4kHlsStream(stream, proxied, base) || proxied;
   }));
   res.json({ streams, cacheMaxAge: 600 });
 });

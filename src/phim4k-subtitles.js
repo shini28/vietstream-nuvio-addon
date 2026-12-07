@@ -104,12 +104,33 @@ function getPhim4kHlsStream(stream, proxied, base) {
   if (stream === proxied || !isMatchingVideoAndSubtitle(stream.url, vietnamese?.url)) return null;
   return {
     ...proxied,
-    name: 'Phim4K Mobile\nHD · Vietsub',
-    title: `${proxied.title} • Phụ đề HLS`,
-    url: `${base}/phim4k/hls/${b64e(stream.url)}/${b64e(vietnamese.url)}/master.m3u8`,
-    subtitles: undefined,
-    behaviorHints: { ...proxied.behaviorHints, bingeGroup: `${proxied.behaviorHints?.bingeGroup || 'phim4k'}-mobile` }
+    url: `${base}/phim4k/hls/${b64e(stream.url)}/${b64e(vietnamese.url)}/play.m3u8`,
+    // Vietnamese is carried by HLS, with the separate SRT as a fallback.
+    subtitles: stream.subtitles.filter((track) => track.lang !== 'vie')
   };
+}
+
+function webvttMillis(timestamp) {
+  const [clock, fraction] = timestamp.split('.');
+  return clock.split(':').reduce((seconds, part) => seconds * 60 + Number(part), 0) * 1000 + Number(fraction);
+}
+
+function formatWebvttTime(ms) {
+  const twoDigits = (part) => String(part).padStart(2, '0');
+  const clock = [Math.floor(ms / 3600000), Math.floor(ms / 60000) % 60, Math.floor(ms / 1000) % 60];
+  return `${clock.map(twoDigits).join(':')}.${String(ms % 1000).padStart(3, '0')}`;
+}
+
+function alignWebvtt(text, pts) {
+  const offsetMs = Math.round(pts / 90);
+  const localTime = formatWebvttTime(offsetMs);
+  // Put the cues on the MPEG-TS clock. Players that ignore the map still see
+  // the same timestamps as players that apply it.
+  return text.replace(/\r\n?/g, '\n')
+    .replace(/^X-TIMESTAMP-MAP=[^\n]*\n/gm, '')
+    .replace(/^WEBVTT([^\n]*)\n/, `WEBVTT$1\nX-TIMESTAMP-MAP=LOCAL:${localTime},MPEGTS:${pts}\n`)
+    .replace(/^((?:\d{2,}:)?\d{2}:\d{2}\.\d{3})[ \t]+-->[ \t]+((?:\d{2,}:)?\d{2}:\d{2}\.\d{3})(?=[ \t]|$)/gm,
+      (cue, start, end) => `${formatWebvttTime(webvttMillis(start) + offsetMs)} --> ${formatWebvttTime(webvttMillis(end) + offsetMs)}`);
 }
 
 function readInitialPts(bytes) {
@@ -171,22 +192,23 @@ router.get('/phim4k/hls/:video/:subtitle/:file', async (req, res) => {
   const base = getBaseUrl(req);
   const root = `${base}/phim4k/hls/${req.params.video}/${req.params.subtitle}`;
   const file = req.params.file;
-  if (file === 'master.m3u8') {
+  if (file === 'play.m3u8' || file === 'master.m3u8') {
     const media = `${base}/hls/manifest.m3u8?url=${req.params.video}&ref=${b64e('https://vsmov.com/')}`;
     return res.type('application/vnd.apple.mpegurl').send([
       '#EXTM3U',
       '#EXT-X-VERSION:6',
-      `#EXT-X-MEDIA:TYPE=SUBTITLES,GROUP-ID="vi",NAME="Tiếng Việt (HLS)",LANGUAGE="vi",DEFAULT=YES,AUTOSELECT=YES,FORCED=NO,URI="${root}/subtitles.m3u8"`,
+      `#EXT-X-MEDIA:TYPE=SUBTITLES,GROUP-ID="vi",NAME="Tiếng Việt (HLS)",LANGUAGE="vi",DEFAULT=YES,AUTOSELECT=YES,FORCED=NO,URI="${root}/subtitle-track.m3u8"`,
       '#EXT-X-STREAM-INF:BANDWIDTH=8000000,SUBTITLES="vi"',
       media,
       ''
     ].join('\n'));
   }
-  if (file !== 'subtitles.m3u8' && file !== 'vi.vtt') return res.status(404).end();
+  const isSubtitlePlaylist = file === 'subtitle-track.m3u8' || file === 'subtitles.m3u8';
+  if (!isSubtitlePlaylist && file !== 'vi-aligned.vtt' && file !== 'vi.vtt') return res.status(404).end();
 
   const timeline = await getTimeline(video);
   if (!timeline) return res.status(502).end();
-  if (file === 'subtitles.m3u8') {
+  if (isSubtitlePlaylist) {
     return res.type('application/vnd.apple.mpegurl').send([
       '#EXTM3U',
       '#EXT-X-VERSION:6',
@@ -194,7 +216,7 @@ router.get('/phim4k/hls/:video/:subtitle/:file', async (req, res) => {
       `#EXT-X-TARGETDURATION:${Math.ceil(timeline.duration)}`,
       '#EXT-X-MEDIA-SEQUENCE:0',
       `#EXTINF:${timeline.duration.toFixed(3)},`,
-      `${root}/vi.vtt`,
+      `${root}/vi-aligned.vtt`,
       '#EXT-X-ENDLIST',
       ''
     ].join('\n'));
@@ -202,7 +224,7 @@ router.get('/phim4k/hls/:video/:subtitle/:file', async (req, res) => {
 
   const text = await getWebvtt(subtitle);
   if (!text) return res.status(502).end();
-  const vtt = text.replace(/^X-TIMESTAMP-MAP=[^\n]*\n/gm, '').replace(/^WEBVTT[^\n]*\n/, `WEBVTT\nX-TIMESTAMP-MAP=LOCAL:00:00:00.000,MPEGTS:${timeline.pts}\n`);
+  const vtt = alignWebvtt(text, timeline.pts);
   res.set('Cache-Control', 'public, max-age=300');
   return res.type('text/vtt').send(vtt);
 });
