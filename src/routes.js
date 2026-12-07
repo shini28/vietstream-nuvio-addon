@@ -8,7 +8,7 @@ const cinemeta = require('./cinemeta');
 const { cached, getJson } = require('./utils');
 const { router: hlsRouter, getBaseUrl, b64e, isStreamVsmovPlaylist } = require('./hls-proxy');
 const { buildManifest, enabledProviders } = require('./manifest');
-const { getPhim4kSubtitle, phim4kSubtitleRoute } = require('./phim4k-subtitles');
+const { getPhim4kSubtitle, phim4kSubtitleRoute, getPhim4kHlsStream, phim4kHlsRouter } = require('./phim4k-subtitles');
 
 // ---------- Khởi tạo provider ----------
 const CTORS = {
@@ -35,6 +35,7 @@ for (const cfg of enabledProviders()) {
 const router = express.Router();
 const phim4kRequests = new Map();
 router.use(hlsRouter);
+router.use(phim4kHlsRouter);
 router.get('/phim4k/subtitle/:track.srt', phim4kSubtitleRoute);
 
 // ---------- Helpers ----------
@@ -201,7 +202,11 @@ router.get('/stream/:type/:id.json', async (req, res) => {
   } catch (e) {
     console.warn('[stream] lỗi:', e.message);
   }
-  streams = dedupe(streams.map((s) => wrapProxy(s, base)));
+  streams = dedupe(streams.flatMap((stream) => {
+    const proxied = wrapProxy(stream, base);
+    const mobile = stream._providerId === 'phim4k' && getPhim4kHlsStream(stream, proxied, base);
+    return mobile ? [mobile, proxied] : [proxied];
+  }));
   res.json({ streams, cacheMaxAge: 600 });
 });
 

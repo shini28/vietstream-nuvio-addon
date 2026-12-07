@@ -221,4 +221,4 @@ router.get('/hls/video.ts', async (req, res) => {
   }
 });
 
-module.exports = { router, getBaseUrl, b64e, b64d, isStreamVsmovPlaylist };
+module.exports = { router, getBaseUrl, b64e, b64d, isStreamVsmovPlaylist, isStreamVsmovPngSegment, findMpegTsOffset };
