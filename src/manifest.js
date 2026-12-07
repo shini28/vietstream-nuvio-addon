@@ -62,7 +62,8 @@ function buildManifest(baseUrl) {
     resources: [
       { name: 'catalog', types: ['movie', 'series'], idPrefixes: on.map((p) => `${p.id}-`) },
       { name: 'meta', types: ['movie', 'series'], idPrefixes: prefixes },
-      { name: 'stream', types: ['movie', 'series'], idPrefixes: ['tt', ...prefixes] }
+      { name: 'stream', types: ['movie', 'series'], idPrefixes: ['tt', ...prefixes] },
+      ...(PROVIDERS.phim4k.enabled ? [{ name: 'subtitles', types: ['movie', 'series'], idPrefixes: ['tt', PROVIDERS.phim4k.prefix] }] : [])
     ],
     types: ['movie', 'series'],
     catalogs,

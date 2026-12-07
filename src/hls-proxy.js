@@ -171,14 +171,18 @@ router.get('/hls/seg', async (req, res) => {
 router.get('/hls/video.ts', async (req, res) => {
   const target = b64d(req.query.url);
   if (!isStreamVsmovPngSegment(target)) return res.status(400).send('bad segment URL');
+  const controller = new AbortController();
+  const abortUpstream = () => controller.abort();
+  const startupTimer = setTimeout(abortUpstream, CONFIG.streamTimeout);
+  res.once('close', abortUpstream);
   let body;
   try {
     const ref = b64d(req.query.ref);
     const origin = b64d(req.query.origin);
     const upstream = await fetch(target, {
-      headers: upstreamHeaders(ref, origin),
+      headers: { ...upstreamHeaders(ref, origin), 'Accept-Encoding': 'identity' },
       redirect: 'error',
-      signal: AbortSignal.timeout(CONFIG.streamTimeout)
+      signal: controller.signal
     });
     if (!upstream.ok || !upstream.body) {
       await upstream.body?.cancel();
@@ -195,12 +199,24 @@ router.get('/hls/video.ts', async (req, res) => {
     const prefix = Buffer.concat(prefixChunks, size);
     const offset = findMpegTsOffset(prefix.subarray(0, TS_PROBE_SIZE));
     if (offset === -1) return res.status(502).send('segment is not MPEG-TS');
+    clearTimeout(startupTimer);
+
+    const encoding = upstream.headers.get('content-encoding');
+    const length = Number(upstream.headers.get('content-length'));
+    if ((!encoding || encoding === 'identity') && Number.isSafeInteger(length) && length > offset) {
+      res.set('Content-Length', String(length - offset));
+    }
     res.set('Content-Type', 'video/mp2t');
     res.set('Cache-Control', 'no-cache');
     await pipeline(replayFrom(prefix.subarray(offset), body), res);
   } catch {
-    if (!res.headersSent && !res.destroyed) res.status(502).end('upstream error');
+    if (!res.headersSent && !res.destroyed) {
+      res.removeHeader('Content-Length');
+      res.status(502).end('upstream error');
+    }
   } finally {
+    clearTimeout(startupTimer);
+    res.off('close', abortUpstream);
     body?.destroy();
   }
 });

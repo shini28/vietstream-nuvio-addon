@@ -8,6 +8,7 @@ const cinemeta = require('./cinemeta');
 const { cached, getJson } = require('./utils');
 const { router: hlsRouter, getBaseUrl, b64e, isStreamVsmovPlaylist } = require('./hls-proxy');
 const { buildManifest, enabledProviders } = require('./manifest');
+const { getPhim4kSubtitle, phim4kSubtitleRoute } = require('./phim4k-subtitles');
 
 // ---------- Khởi tạo provider ----------
 const CTORS = {
@@ -32,7 +33,9 @@ for (const cfg of enabledProviders()) {
 }
 
 const router = express.Router();
+const phim4kRequests = new Map();
 router.use(hlsRouter);
+router.get('/phim4k/subtitle/:track.srt', phim4kSubtitleRoute);
 
 // ---------- Helpers ----------
 
@@ -81,10 +84,30 @@ function wrapProxy(stream, baseUrl) {
   if (stream.url && shouldProxy(pid)) {
     const { proxyHeaders, ...hints } = stream.behaviorHints || {};
     const h = proxyHeaders?.request || {};
-    stream.url = `${baseUrl}/hls/manifest.m3u8?url=${b64e(stream.url)}&ref=${b64e(h.Referer || '')}&origin=${b64e(h.Origin || '')}`;
-    stream.behaviorHints = hints;
+    return {
+      ...stream,
+      url: `${baseUrl}/hls/manifest.m3u8?url=${b64e(stream.url)}&ref=${b64e(h.Referer || '')}&origin=${b64e(h.Origin || '')}`,
+      behaviorHints: hints
+    };
   }
   return stream;
+}
+
+function getProviderStreams(provider, parsed, type, meta) {
+  const { imdbId, slug, season, episode } = parsed;
+  const resolve = () => parsed.provider
+    ? provider.streamsFromSlug(slug, type, season, episode)
+    : provider.resolveStream({ imdbId, title: meta.name, year: meta.year, type, season, episode });
+  if (provider.id !== 'phim4k') return resolve();
+
+  const key = `p4k:streams:${type}:${imdbId || slug}:${season}:${episode}`;
+  if (phim4kRequests.has(key)) return phim4kRequests.get(key);
+  const pending = cached(key, 5 * 60 * 1000, async () => {
+    const streams = await resolve();
+    return streams.length ? streams : null;
+  }).finally(() => phim4kRequests.delete(key));
+  phim4kRequests.set(key, pending);
+  return pending;
 }
 
 function dedupe(streams) {
@@ -162,22 +185,13 @@ router.get('/stream/:type/:id.json', async (req, res) => {
   try {
     if (parsed && parsed.provider) {
       // ID có prefix nguồn (kk_..., nc_...) -> lấy trực tiếp, không cần Cinemeta
-      streams = await parsed.provider.streamsFromSlug(parsed.slug, type, parsed.season, parsed.episode);
+      streams = await getProviderStreams(parsed.provider, parsed, type) || [];
     } else if (parsed) {
       // IMDb ID -> tra tên phim từ Cinemeta rồi hỏi từng nguồn
       const meta = await cinemeta.getMeta(type, parsed.imdbId);
       if (meta) {
         const results = await Promise.allSettled(
-          Object.values(providers).map((p) =>
-            p.resolveStream({
-              imdbId: parsed.imdbId,
-              title: meta.name,
-              year: meta.year,
-              type,
-              season: parsed.season,
-              episode: parsed.episode
-            })
-          )
+          Object.values(providers).map((p) => getProviderStreams(p, parsed, type, meta))
         );
         for (const r of results) {
           if (r.status === 'fulfilled' && Array.isArray(r.value)) streams.push(...r.value);
@@ -189,6 +203,28 @@ router.get('/stream/:type/:id.json', async (req, res) => {
   }
   streams = dedupe(streams.map((s) => wrapProxy(s, base)));
   res.json({ streams, cacheMaxAge: 600 });
+});
+
+router.get(['/subtitles/:type/:id.json', '/subtitles/:type/:id/:extra.json'], async (req, res) => {
+  const { type } = req.params;
+  const parsed = parseId(req.params.id);
+  const provider = providers.phim4k;
+  const subtitles = [];
+  if (provider && parsed && (!parsed.provider || parsed.provider === provider) && ['movie', 'series'].includes(type)) {
+    const meta = parsed.imdbId ? await cinemeta.getMeta(type, parsed.imdbId) : null;
+    if (parsed.provider || meta) {
+      const streams = await getProviderStreams(provider, parsed, type, meta);
+      for (const stream of streams || []) {
+        const vietnamese = stream.subtitles?.find((track) => track.lang === 'vie');
+        const subtitle = getPhim4kSubtitle(vietnamese, getBaseUrl(req));
+        if (subtitle) {
+          subtitles.push(subtitle);
+          break;
+        }
+      }
+    }
+  }
+  res.json({ subtitles, cacheMaxAge: subtitles.length ? 300 : 30 });
 });
 
 // /catalog/movie/kkphim-phim-le.json và /catalog/movie/kkphim-phim-le/genre=X&skip=20.json
