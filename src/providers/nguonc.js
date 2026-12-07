@@ -159,7 +159,7 @@ class NguoncProvider extends BaseProvider {
     if (ep.embed) {
       const extracted = await this.extractStreamC(ep.embed);
       if (extracted) return { url: extracted.m3u8, headers: { 'User-Agent': UA, Referer: extracted.referer } };
-      return { externalUrl: ep.embed };
+      return { url: ep.embed };
     }
     return null;
   }
