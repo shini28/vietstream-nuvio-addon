@@ -5,7 +5,7 @@ const { getJson, getText, stripHtml, mapImageUrl, cached, parseEpNum } = require
 
 // Nguồn NguonC — API công khai https://phim.nguonc.com/api
 // Một số phim trả m3u8 trực tiếp, một số chỉ có link embed StreamC
-// -> dùng bộ giải mã data-obf / Dean Edwards / regex m3u8, hoặc trả externalUrl.
+// -> dùng bộ giải mã data-obf / Dean Edwards / regex m3u8, hoặc trả url.
 
 const UA =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
@@ -181,7 +181,7 @@ class NguoncProvider extends BaseProvider {
           audio,
           quality: d.quality,
           url: src.url,
-          externalUrl: src.externalUrl,
+          url: src.url,
           headers: src.headers || { 'User-Agent': UA, Referer: this.cfg.referer }
         })
       );
